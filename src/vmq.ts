@@ -10,12 +10,14 @@ export class VmqClient {
     param: string;
     type: number;
     price: string;
+    timeOut: number;
   }): Promise<VmqCreateOrderData> {
     const url = new URL("/createOrder", this.config.vmqBaseUrl);
     url.searchParams.set("payId", input.payId);
     url.searchParams.set("param", input.param);
     url.searchParams.set("type", String(input.type));
     url.searchParams.set("price", input.price);
+    url.searchParams.set("timeOut", String(input.timeOut));
     url.searchParams.set("notifyUrl", `${this.config.adapterBaseUrl}/vmq/notify`);
     url.searchParams.set("returnUrl", `${this.config.adapterBaseUrl}/vmq/return`);
     url.searchParams.set("isHtml", "0");

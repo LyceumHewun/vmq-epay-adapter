@@ -16,6 +16,7 @@ bun run dev
 - `EPAY_KEY`：发卡平台里填写的易支付商户密钥
 - `VMQ_BASE_URL`：v免签地址，例如 `http://localhost:8080`
 - `VMQ_KEY`：v免签后台通讯密钥
+- `VMQ_TIMEOUT_MINUTES`：v免签订单有效期，单位分钟，默认 `5`
 - `ADAPTER_BASE_URL`：本适配层外网地址
 - `ENABLED_PAY_TYPES`：启用通道，默认 `alipay,wxpay`，可填 `alipay` 或 `wxpay`
 - `PORT`：适配层监听端口

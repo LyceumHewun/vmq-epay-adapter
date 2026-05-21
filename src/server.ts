@@ -177,6 +177,7 @@ async function getOrCreateOrder(
       param: request.param,
       type: vmqType,
       price: request.money,
+      timeOut: deps.config.vmqTimeoutMinutes,
     });
     return deps.store.createOrder({
       request,
@@ -185,7 +186,7 @@ async function getOrCreateOrder(
       vmqOrderId: data.orderId,
       vmqPayUrl: data.payUrl,
       reallyPrice: String(data.reallyPrice),
-      timeOut: Number(data.timeOut || 5),
+      timeOut: Number(data.timeOut || deps.config.vmqTimeoutMinutes),
       rawParams,
     });
   } catch (error) {

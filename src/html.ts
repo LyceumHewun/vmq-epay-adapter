@@ -1,32 +1,78 @@
 import type { OrderRecord, PayType } from "./types";
 
 export function paymentPage(order: OrderRecord, qrcodeUrl: string, returnUrl: string): string {
-  const title = order.state === "paid" ? "支付完成" : "订单支付";
-  const status = order.state === "paid" ? "已支付" : "待支付";
+  const expireAt = order.created_at + order.vmq_time_out * 60_000;
+  const remainingMs = Math.max(0, expireAt - Date.now());
+  const isExpired = order.state === "closed" || (order.state === "pending" && remainingMs === 0);
+  const title = order.state === "paid" ? "支付完成" : isExpired ? "订单已过期" : "订单支付";
+  const status = order.state === "paid" ? "已支付" : isExpired ? "已过期" : "待支付";
   const payAmount = order.vmq_really_price || order.money;
   const amountAdjusted = payAmount !== order.money;
   const qr = order.state === "paid"
     ? `<a class="button" href="${escapeAttr(returnUrl)}">返回商户</a>`
-    : `<img class="qr" src="${escapeAttr(qrcodeUrl)}" alt="支付二维码">`;
+    : `<div class="qr-box${isExpired ? " expired" : ""}" data-qr-box>
+        <img class="qr" src="${escapeAttr(qrcodeUrl)}" alt="支付二维码">
+        <div class="expired-mask">订单已过期</div>
+      </div>`;
   const amountNotice = `请务必按实付金额 ¥${payAmount} 付款，金额不一致会导致系统无法识别到账。`;
+  const countdown = order.state === "pending"
+    ? `<div class="countdown${isExpired ? " expired" : ""}" data-countdown data-expire-at="${expireAt}">${isExpired ? "订单已过期" : `剩余支付时间 ${formatRemainingTime(remainingMs)}`}</div>`
+    : "";
+  const pendingHint = isExpired ? "订单已过期，请返回商户重新下单。" : "请用对应 App 扫码支付。支付成功后页面会自动更新。";
   const pollScript = order.state === "pending" ? `
     <script>
       const statusEl = document.querySelector("[data-status]");
       const qrWrap = document.querySelector("[data-qr-wrap]");
+      const qrBox = document.querySelector("[data-qr-box]");
       const hintEl = document.querySelector("[data-hint]");
+      const countdownEl = document.querySelector("[data-countdown]");
+      const expireAt = Number(countdownEl?.dataset.expireAt || "0");
+      let expired = ${isExpired ? "true" : "false"};
+      let completed = false;
+      function formatRemaining(ms) {
+        const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+        const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
+        const seconds = String(totalSeconds % 60).padStart(2, "0");
+        return minutes + ":" + seconds;
+      }
+      function expireOrder() {
+        if (completed) return;
+        if (expired) return;
+        expired = true;
+        statusEl.textContent = "已过期";
+        qrBox?.classList.add("expired");
+        countdownEl?.classList.add("expired");
+        if (countdownEl) countdownEl.textContent = "订单已过期";
+        hintEl.textContent = "订单已过期，请返回商户重新下单。";
+      }
+      function updateCountdown() {
+        if (completed) return;
+        if (!countdownEl || !expireAt) return;
+        const remaining = expireAt - Date.now();
+        if (remaining <= 0) {
+          expireOrder();
+          return;
+        }
+        countdownEl.textContent = "剩余支付时间 " + formatRemaining(remaining);
+      }
       async function pollOrder() {
         try {
           const res = await fetch("/pay-status/${encodeURIComponent(order.trade_no)}", { cache: "no-store" });
           const data = await res.json();
           if (data.state === "paid") {
+            completed = true;
             statusEl.textContent = "已支付";
             qrWrap.innerHTML = '<a class="button" href="${escapeJs(returnUrl)}">返回商户</a>';
             hintEl.textContent = "支付已到账，正在返回商户...";
             window.setTimeout(() => window.location.href = "${escapeJs(returnUrl)}", 1200);
+          } else if (data.state === "closed") {
+            expireOrder();
           }
         } catch (_) {}
       }
+      window.setInterval(updateCountdown, 1000);
       window.setInterval(pollOrder, 3000);
+      updateCountdown();
       pollOrder();
     </script>
   ` : "";
@@ -38,14 +84,15 @@ export function paymentPage(order: OrderRecord, qrcodeUrl: string, returnUrl: st
       <div class="amount-label">实付金额</div>
       <div class="money">¥${escapeHtml(payAmount)}</div>
       ${amountAdjusted ? `<div class="sub-money">订单金额 ¥${escapeHtml(order.money)}，为避免同金额冲突已调整实付金额</div>` : ""}
-      ${order.state === "pending" ? `<div class="warning">${escapeHtml(amountNotice)}</div>` : ""}
+      ${order.state === "pending" && !isExpired ? `<div class="warning">${escapeHtml(amountNotice)}</div>` : ""}
+      ${countdown}
       <div data-qr-wrap>${qr}</div>
       <dl>
         <div><dt>商户订单</dt><dd>${escapeHtml(order.out_trade_no)}</dd></div>
         <div><dt>支付方式</dt><dd>${order.type === "alipay" ? "支付宝" : "微信"}</dd></div>
         <div><dt>订单号</dt><dd>${escapeHtml(order.trade_no)}</dd></div>
       </dl>
-      ${order.state === "pending" ? `<p class="hint" data-hint>请用对应 App 扫码支付。支付成功后页面会自动更新。</p>` : ""}
+      ${order.state === "pending" ? `<p class="hint" data-hint>${escapeHtml(pendingHint)}</p>` : ""}
     </main>
     ${pollScript}
   `);
@@ -157,7 +204,34 @@ function page(title: string, body: string): string {
       line-height: 1.55;
       text-align: left;
     }
-    .qr { width: 240px; height: 240px; border: 1px solid #d9e0e7; border-radius: 8px; }
+    .countdown {
+      margin: 0 0 14px;
+      color: #0f766e;
+      font-size: 15px;
+      font-weight: 700;
+    }
+    .countdown.expired { color: #b42318; }
+    .qr-box {
+      position: relative;
+      width: 240px;
+      height: 240px;
+      margin: 0 auto;
+    }
+    .qr { width: 240px; height: 240px; border: 1px solid #d9e0e7; border-radius: 8px; transition: filter .2s ease; }
+    .expired-mask {
+      position: absolute;
+      inset: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, .68);
+      color: #b42318;
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .qr-box.expired .qr { filter: blur(7px) grayscale(1); }
+    .qr-box.expired .expired-mask { display: flex; }
     dl { margin: 22px 0 0; text-align: left; }
     dl div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid #edf1f5; }
     dt { color: #607085; }
@@ -208,4 +282,11 @@ function escapeAttr(input: string): string {
 
 function escapeJs(input: string): string {
   return input.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r");
+}
+
+function formatRemainingTime(ms: number): string {
+  const totalSeconds = Math.max(0, Math.ceil(ms / 1000));
+  const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
+  const seconds = String(totalSeconds % 60).padStart(2, "0");
+  return `${minutes}:${seconds}`;
 }

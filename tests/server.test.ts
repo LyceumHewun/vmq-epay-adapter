@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Config } from "../src/config";
 import { OrderStore } from "../src/db";
+import { paymentPage } from "../src/html";
 import { createApp, deliverDueNotifications } from "../src/server";
 import { signEpay, signVmqCallback } from "../src/signature";
 import type { VmqClient } from "../src/vmq";
@@ -10,6 +11,7 @@ const config: Config = {
   epayKey: "epay-secret",
   vmqBaseUrl: "http://vmq.local",
   vmqKey: "vmq-secret",
+  vmqTimeoutMinutes: 5,
   adapterBaseUrl: "http://adapter.local",
   enabledPayTypes: ["alipay", "wxpay"],
   port: 3000,
@@ -19,12 +21,15 @@ const config: Config = {
 let store: OrderStore;
 let app: (request: Request) => Promise<Response>;
 let notifyHits: URL[];
+let vmqCreateInputs: Array<{ payId: string; type: number; price: string; timeOut: number }>;
 
 beforeEach(() => {
   store = new OrderStore(":memory:");
   notifyHits = [];
+  vmqCreateInputs = [];
   const vmqClient = {
-    async createOrder(input: { payId: string; type: number; price: string }) {
+    async createOrder(input: { payId: string; type: number; price: string; timeOut: number }) {
+      vmqCreateInputs.push(input);
       return {
         payId: input.payId,
         orderId: `VMQ-${input.payId}`,
@@ -58,6 +63,7 @@ test("mapi creates vmq order and returns epay-compatible payload", async () => {
   expect(body.trade_no).toBe("VMQ-O-1");
   expect(body.qrcode).toBe("http://adapter.local/qr/VMQ-O-1");
   expect(body.payurl).toBe("http://adapter.local/pay/VMQ-O-1");
+  expect(vmqCreateInputs[0].timeOut).toBe(5);
 });
 
 test("submit without type returns chooser page after signature validation", async () => {
@@ -186,6 +192,8 @@ test("payment page warns exact amount and pay status updates after vmq notify", 
   expect(html).toContain("¥10.01");
   expect(html).toContain("订单金额 ¥10.00");
   expect(html).toContain("请务必按实付金额 ¥10.01 付款");
+  expect(html).toContain("data-countdown");
+  expect(html).toContain("剩余支付时间");
   expect(html).not.toContain("data-amount-dialog");
   expect(html).not.toContain("付款金额提醒");
   expect(html).toContain("/pay-status/VMQ-O-1");
@@ -210,6 +218,23 @@ test("payment page warns exact amount and pay status updates after vmq notify", 
 
   const paid = await app(new Request("http://adapter.local/pay-status/VMQ-O-1"));
   expect((await readJson<Record<string, string | number>>(paid)).state).toBe("paid");
+});
+
+test("payment page shows expired state with blurred qrcode after timeout", async () => {
+  await app(formRequest("http://adapter.local/mapi.php", signedOrderParams()));
+  const order = store.findByOutTradeNo("O-1");
+  if (!order) throw new Error("order not found");
+
+  const html = paymentPage(
+    { ...order, created_at: Date.now() - 6 * 60_000, vmq_time_out: 5 },
+    "/qr/VMQ-O-1",
+    "http://merchant.local/return",
+  );
+
+  expect(html).toContain("订单已过期");
+  expect(html).toContain('class="qr-box expired"');
+  expect(html).toContain('class="countdown expired"');
+  expect(html).not.toContain("请务必按实付金额");
 });
 
 test("qr route proxies vmq qrcode without exposing vmq url to page", async () => {
@@ -271,7 +296,7 @@ function signedOrderParams(overrides: Record<string, string | undefined> = {}): 
 
 function fakeVmqClient(): VmqClient {
   return {
-    async createOrder(input: { payId: string; type: number; price: string }) {
+    async createOrder(input: { payId: string; type: number; price: string; timeOut: number }) {
       return {
         payId: input.payId,
         orderId: `VMQ-${input.payId}`,

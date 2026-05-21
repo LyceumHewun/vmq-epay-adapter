@@ -3,8 +3,8 @@ import type { Config } from "../src/config";
 import { OrderStore } from "../src/db";
 import { paymentPage } from "../src/html";
 import { createApp, deliverDueNotifications } from "../src/server";
-import { signEpay, signVmqCallback } from "../src/signature";
-import type { VmqClient } from "../src/vmq";
+import { signEpay, signVmqCallback, signVmqGetState } from "../src/signature";
+import { VmqClient } from "../src/vmq";
 
 const config: Config = {
   epayPid: "1000",
@@ -45,6 +45,11 @@ beforeEach(() => {
     },
     qrcodeUrl(payUrl: string) {
       return `http://vmq.local/enQrcode?url=${encodeURIComponent(payUrl)}`;
+    },
+    async getState() {
+      return new Response(JSON.stringify({ code: 1, msg: "成功", data: { state: 1 } }), {
+        headers: { "content-type": "application/json" },
+      });
     },
   } as VmqClient;
   app = createApp({ config, store, vmqClient });
@@ -257,6 +262,68 @@ test("qr route proxies vmq qrcode without exposing vmq url to page", async () =>
   }
 });
 
+test("status proxies vmq getState and normalizes response shape", async () => {
+  const originalFetch = globalThis.fetch;
+  const seen: string[] = [];
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+    seen.push(String(input));
+    return new Response(JSON.stringify({
+      code: 1,
+      msg: "成功",
+      data: { lastpay: "1547394640856", lastheart: "1547613873755", state: "1" },
+    }), {
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    const statusApp = createApp({ config, store, vmqClient: new VmqClient(config) });
+    const res = await statusApp(new Request("http://adapter.local/status?ignored=1", { method: "POST" }));
+    const body = await readJson<Record<string, unknown>>(res);
+    expect(body).toEqual({
+      code: 1,
+      msg: "success",
+      lastpay: "1547394640856",
+      lastheart: "1547613873755",
+      state: "1",
+    });
+    expect(seen).toHaveLength(1);
+
+    const upstream = new URL(seen[0]);
+    expect(upstream.origin).toBe("http://vmq.local");
+    expect(upstream.pathname).toBe("/getState");
+    expect(upstream.searchParams.has("ignored")).toBe(false);
+
+    const t = upstream.searchParams.get("t");
+    expect(t).toMatch(/^\d{13}$/);
+    expect(upstream.searchParams.get("sign")).toBe(signVmqGetState(t || "", config.vmqKey));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("status normalizes vmq failures", async () => {
+  const statusApp = createApp({
+    config,
+    store,
+    vmqClient: {
+      async createOrder() {
+        throw new Error("unexpected createOrder");
+      },
+      qrcodeUrl() {
+        return "";
+      },
+      async getState() {
+        return new Response(JSON.stringify({ code: -1, msg: "监控端离线", data: null }), {
+          headers: { "content-type": "application/json" },
+        });
+      },
+    } as unknown as VmqClient,
+  });
+
+  const res = await statusApp(new Request("http://adapter.local/status"));
+  expect(await readJson<Record<string, string | number>>(res)).toEqual({ code: -1, msg: "监控端离线" });
+});
+
 test("vmq notify probe returns success without weakening signed callbacks", async () => {
   const probe = await app(new Request("http://adapter.local/vmq/notify"));
   expect(await probe.text()).toBe("success");
@@ -312,6 +379,11 @@ function fakeVmqClient(): VmqClient {
     },
     qrcodeUrl(payUrl: string) {
       return `http://vmq.local/enQrcode?url=${encodeURIComponent(payUrl)}`;
+    },
+    async getState() {
+      return new Response(JSON.stringify({ code: 1, msg: "成功", data: { state: 1 } }), {
+        headers: { "content-type": "application/json" },
+      });
     },
   } as VmqClient;
 }

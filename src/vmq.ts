@@ -1,5 +1,5 @@
 import type { Config } from "./config";
-import { signVmqCreateOrder } from "./signature";
+import { signVmqCreateOrder, signVmqGetState } from "./signature";
 import type { VmqCreateOrderData } from "./types";
 
 export class VmqClient {
@@ -47,5 +47,13 @@ export class VmqClient {
     const url = new URL("/enQrcode", this.config.vmqBaseUrl);
     url.searchParams.set("url", payUrl);
     return url.toString();
+  }
+
+  async getState(): Promise<Response> {
+    const t = String(Date.now());
+    const url = new URL("/getState", this.config.vmqBaseUrl);
+    url.searchParams.set("t", t);
+    url.searchParams.set("sign", signVmqGetState(t, this.config.vmqKey));
+    return await fetch(url);
   }
 }

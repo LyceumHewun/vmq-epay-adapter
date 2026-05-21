@@ -28,7 +28,39 @@ bun run dev
 - `/mapi.php`：易支付 API 支付入口
 - `/api.php?act=order`：订单查询，支持 `key=EPAY_KEY` 或签名
 - `/api.php?act=query`：商户连通性查询
+- `/status`：转接 v免签 `/getState`，自动生成 v免签所需的 `t` 和 `sign`
 - `/vmq/notify`：配置给 v免签的异步回调
 - `/vmq/return`：配置给 v免签的同步回调
+
+## `/status` 使用说明
+
+查询 v免签监控端状态。本接口支持 `GET` 或 `POST`，调用方不需要传任何参数，适配层会自动生成 v免签的 `t`、`sign`。
+
+### 请求示例
+
+```text
+GET /status
+```
+
+成功时返回：
+
+```json
+{
+  "code": 1,
+  "msg": "success",
+  "lastpay": "1547394640856",
+  "lastheart": "1547613873755",
+  "state": "1"
+}
+```
+
+失败时返回：
+
+```json
+{
+  "code": -1,
+  "msg": "Vmq getState failed"
+}
+```
 
 发卡平台里把易支付网关地址填成本服务地址即可。

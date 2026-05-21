@@ -22,6 +22,7 @@ export function createApp(deps: AppDeps): (request: Request) => Promise<Response
       if (url.pathname === "/submit.php") return handleSubmit(request, deps);
       if (url.pathname === "/mapi.php") return handleMapi(request, deps);
       if (url.pathname === "/api.php") return handleApi(request, deps);
+      if (url.pathname === "/status") return handleStatus(deps);
       if (url.pathname === "/vmq/notify") return handleVmqNotify(request, deps);
       if (url.pathname === "/vmq/return") return handleVmqReturn(request, deps);
       if (url.pathname.startsWith("/qr/")) return handleQr(url, deps);
@@ -96,6 +97,29 @@ async function handleApi(request: Request, deps: AppDeps): Promise<Response> {
   }
 
   return json({ code: -1, msg: `unsupported act: ${act || "empty"}` });
+}
+
+async function handleStatus(deps: AppDeps): Promise<Response> {
+  const upstream = await deps.vmqClient.getState();
+  const body = await upstream.text();
+  let parsed: { code?: number; msg?: string; data?: Record<string, string | number> | null };
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return json({ code: -1, msg: `Vmq returned non-JSON response: ${body.slice(0, 200)}` }, 502);
+  }
+
+  if (!upstream.ok || parsed.code !== 1 || !parsed.data) {
+    return json({ code: -1, msg: parsed.msg || "Vmq getState failed" });
+  }
+
+  return json({
+    code: 1,
+    msg: "success",
+    lastpay: parsed.data.lastpay,
+    lastheart: parsed.data.lastheart,
+    state: parsed.data.state,
+  });
 }
 
 async function handleVmqNotify(request: Request, deps: AppDeps): Promise<Response> {

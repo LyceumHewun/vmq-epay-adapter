@@ -59,6 +59,10 @@ export function signVmqCallback(
   return md5(`${payId}${param}${type}${price}${reallyPrice}${key}`);
 }
 
+export function signVmqGetState(t: string | number, key: string): string {
+  return md5(`${t}${key}`);
+}
+
 export function verifyVmqCallback(params: SignableParams, key: string): boolean {
   const received = String(params.sign ?? "").toLowerCase();
   if (!received) return false;
